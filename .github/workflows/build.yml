@@ -152,6 +152,21 @@ jobs:
           Copy-Item src\win32_stubs.c mesa\src\panfrost\lib\kmod\ -Force
           python tools\patch_mesa.py mesa
           if ($LASTEXITCODE) { throw 'patch_mesa.py failed' }
+          # Backport of the upstream CSF tiler OOM handler fixes (MR !45547,
+          # !45956, !46331).  String anchored and idempotent, same contract as
+          # patch_mesa.py: a missing anchor fails the build, a re-run is a
+          # no-op.
+          python tools\patch_mesa_tiler_oom.py mesa
+          if ($LASTEXITCODE) { throw 'patch_mesa_tiler_oom.py failed' }
+          $eh = 'mesa\src\panfrost\vulkan\csf\panvk_vX_exception_handler.c'
+          foreach ($m in @('cs_scratch_reg32(b, 16)', 'cs_flush_stores(&b);',
+                           'cs_move32_to(&b, flush_id, 0);',
+                           'TILER_OOM_CTX_FIELD_OFFSET(ir_final_fbds)',
+                           'cs_function_dont_restore(&handler, fbd_pointer)')) {
+            if (-not (Select-String -Path $eh -SimpleMatch -Quiet -Pattern $m)) {
+              throw "tiler OOM backport marker missing: $m"
+            }
+          }
       - name: Configure
         shell: pwsh
         run: |
@@ -224,6 +239,14 @@ jobs:
             $hv = Get-FileHash out\vcruntime140.dll -Algorithm SHA256
             "$($hv.Hash)  vcruntime140.dll" | Add-Content out\SHA256SUMS.txt
           }
+          @(
+            'mesa_ref=feature/mali-kbase-native-context@57e402a2edb0c67fa5302c85e506d48f086b2cd2',
+            'patch=tools/patch_mesa.py',
+            'patch_backport=tools/patch_mesa_tiler_oom.py',
+            'backport=ec7b2f32,0a65740a,75217eab,d1f8f92f,c1584b1b,141f953e,34ce9f05,e90d5089(reserve-only)',
+            "ci_sha=$env:GITHUB_SHA",
+            "ci_run=$env:GITHUB_RUN_ID"
+          ) | Set-Content -Encoding ascii out\BUILD-INFO.txt
           $b = [IO.File]::ReadAllBytes((Resolve-Path out\vulkan_virtio.dll))
           $pe = [BitConverter]::ToInt32($b, 0x3c)
           $machine = [BitConverter]::ToUInt16($b, $pe + 4)
